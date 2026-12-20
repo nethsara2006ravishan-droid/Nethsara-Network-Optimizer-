@@ -1,0 +1,101 @@
+name: Nethsara Network Optimizer APK Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nethsara-network-optimizer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify Project Files
+        run: |
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/libs.versions.toml
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.properties
+
+      - name: Set Up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set Up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager --install "platforms;android-37"
+          yes | sdkmanager --licenses || true
+
+      - name: Prepare Gradle
+        run: |
+          chmod +x gradlew
+          mkdir -p ~/.gradle
+
+      - name: Fix Debug Signing Configuration
+        shell: python
+        run: |
+          from pathlib import Path
+
+          path = Path("app/build.gradle.kts")
+          content = path.read_text()
+
+          invalid_line = '      signingConfig = signingConfigs.getByName("debugConfig")'
+
+          if invalid_line in content:
+              content = content.replace(invalid_line, '', 1)
+              path.write_text(content)
+              print("Debug signing reference fixed.")
+          else:
+              print("No invalid signing reference found.")
+
+      - name: Validate Gradle
+        run: |
+          ./gradlew --no-daemon help
+
+      - name: Build Debug APK
+        run: |
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
+            --build-cache \
+            assembleDebug
+
+      - name: Verify APK
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "APK NOT FOUND!"
+            exit 1
+          fi
+
+          echo "APK BUILD SUCCESSFUL!"
+          ls -lh "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nethsara-Network-Optimizer-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
