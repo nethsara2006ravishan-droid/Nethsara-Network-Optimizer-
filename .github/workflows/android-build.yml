@@ -25,40 +25,61 @@ jobs:
 
       - name: Extract Android Project ZIP
         run: |
+          ZIP_FILE="nethsara-net-optimizer-reviewed.zip"
+
           if [ ! -f "settings.gradle.kts" ]; then
-            if [ ! -f "nethsara-net-optimizer.zip" ]; then
+
+            if [ ! -f "$ZIP_FILE" ]; then
               echo "ERROR: Android project ZIP not found!"
-              echo "Upload nethsara-net-optimizer.zip to repository root."
+              echo "Expected: $ZIP_FILE"
               exit 1
             fi
 
             mkdir -p extracted_project
-            unzip -q nethsara-net-optimizer.zip -d extracted_project
 
-            PROJECT_DIR=$(find extracted_project -name settings.gradle.kts -printf '%h\n' | head -n 1)
+            unzip -q "$ZIP_FILE" -d extracted_project
+
+            PROJECT_DIR=$(find extracted_project \
+              -name settings.gradle.kts \
+              -printf '%h\n' | head -n 1)
 
             if [ -z "$PROJECT_DIR" ]; then
-              echo "ERROR: Android project files not found in ZIP!"
+              echo "ERROR: Android project not found!"
               exit 1
             fi
 
             cp -a "$PROJECT_DIR"/. .
+
           fi
 
-          echo "Android project extracted successfully."
+          echo "Project extraction successful."
 
-      - name: Verify Project
+      - name: Verify Android Project
         run: |
+          set -e
+
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f app/build.gradle.kts
           test -f gradle/libs.versions.toml
           test -f gradlew
           test -f gradle/wrapper/gradle-wrapper.jar
+          test -f app/src/main/AndroidManifest.xml
 
-          echo "All project files verified."
+          echo "All required project files verified."
 
-      - name: Set Up JDK
+      - name: Fix Debug Signing Configuration
+        run: |
+          sed -i \
+            's/getByName("debugConfig")/getByName("debug")/' \
+            app/build.gradle.kts
+
+          grep -n 'signingConfig = signingConfigs.getByName("debug")' \
+            app/build.gradle.kts
+
+          echo "Debug signing configuration fixed."
+
+      - name: Set Up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -67,20 +88,23 @@ jobs:
       - name: Set Up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK
+      - name: Install Android SDK 37
         run: |
-          sdkmanager "platforms;android-37"
           yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-37"
 
       - name: Prepare Gradle
         run: |
           chmod +x gradlew
 
+      - name: Set Up Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Validate Gradle
         run: |
           ./gradlew --no-daemon help
 
-      - name: Build APK
+      - name: Build Nethsara Network Optimizer APK
         run: |
           ./gradlew \
             --no-daemon \
@@ -93,12 +117,16 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "APK NOT FOUND!"
+            echo "ERROR: APK NOT FOUND!"
+            find app/build/outputs -type f || true
             exit 1
           fi
 
-          ls -lh "$APK"
+          echo "================================"
           echo "BUILD SUCCESSFUL!"
+          echo "================================"
+
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
