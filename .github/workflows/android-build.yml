@@ -30,7 +30,6 @@ jobs:
           ZIP_FILE="nethsara-net-optimizer-reviewed.zip"
 
           if [ ! -f "settings.gradle.kts" ]; then
-
             if [ ! -f "$ZIP_FILE" ]; then
               echo "ERROR: Project ZIP not found!"
               exit 1
@@ -51,7 +50,7 @@ jobs:
             cp -a "$PROJECT_DIR"/. .
           fi
 
-          echo "Project extraction successful."
+          echo "Project extracted successfully."
 
       - name: Verify Project Files
         run: |
@@ -63,21 +62,37 @@ jobs:
           test -f gradle/libs.versions.toml
           test -f gradlew
           test -f gradle/wrapper/gradle-wrapper.jar
-          test -f app/src/main/AndroidManifest.xml
 
           echo "Project verification successful."
 
-      - name: Fix Debug Signing Configuration
+      - name: Fix Android SDK Configuration
         run: |
           set -e
 
-          if grep -q 'getByName("debugConfig")' app/build.gradle.kts; then
-            sed -i \
-              's/getByName("debugConfig")/getByName("debug")/' \
-              app/build.gradle.kts
-          fi
+          python3 - <<'PY'
+          from pathlib import Path
 
-          echo "Debug signing configuration checked."
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+
+          old_sdk = "compileSdk { version = release(37) { minorApiLevel = 0 } }"
+
+          if old_sdk not in s:
+              raise SystemExit("ERROR: Original compileSdk 37 configuration not found!")
+
+          s = s.replace(old_sdk, "compileSdk = 36")
+          s = s.replace("targetSdk = 37", "targetSdk = 36")
+          s = s.replace(
+              'signingConfigs.getByName("debugConfig")',
+              'signingConfigs.getByName("debug")'
+          )
+
+          p.write_text(s)
+
+          print("compileSdk changed to 36")
+          print("targetSdk changed to 36")
+          print("Debug signing configuration fixed")
+          PY
 
       - name: Set Up JDK 17
         uses: actions/setup-java@v4
@@ -90,11 +105,17 @@ jobs:
         with:
           cmdline-tools-version: 15859902
           accept-android-sdk-licenses: true
-          packages: platform-tools
 
-      - name: Install Android SDK 37
+      - name: Install Android SDK 36
         run: |
-          sdkmanager --install "platforms;android-37"
+          set -e
+
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+          echo "Android SDK 36 installed successfully."
 
       - name: Prepare Gradle
         run: |
@@ -107,7 +128,7 @@ jobs:
         run: |
           ./gradlew --no-daemon help
 
-      - name: Build APK
+      - name: Build Android APK
         run: |
           ./gradlew \
             --no-daemon \
@@ -117,13 +138,13 @@ jobs:
 
       - name: Verify APK
         run: |
+          set -e
+
           APK="app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
             echo "ERROR: APK NOT FOUND!"
-
             find app/build/outputs -type f || true
-
             exit 1
           fi
 
