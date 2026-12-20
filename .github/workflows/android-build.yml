@@ -23,16 +23,42 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Verify Project Files
+      - name: Extract Android Project ZIP
+        run: |
+          if [ ! -f "settings.gradle.kts" ]; then
+            if [ ! -f "nethsara-net-optimizer.zip" ]; then
+              echo "ERROR: Android project ZIP not found!"
+              echo "Upload nethsara-net-optimizer.zip to repository root."
+              exit 1
+            fi
+
+            mkdir -p extracted_project
+            unzip -q nethsara-net-optimizer.zip -d extracted_project
+
+            PROJECT_DIR=$(find extracted_project -name settings.gradle.kts -printf '%h\n' | head -n 1)
+
+            if [ -z "$PROJECT_DIR" ]; then
+              echo "ERROR: Android project files not found in ZIP!"
+              exit 1
+            fi
+
+            cp -a "$PROJECT_DIR"/. .
+          fi
+
+          echo "Android project extracted successfully."
+
+      - name: Verify Project
         run: |
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f app/build.gradle.kts
           test -f gradle/libs.versions.toml
+          test -f gradlew
           test -f gradle/wrapper/gradle-wrapper.jar
-          test -f gradle/wrapper/gradle-wrapper.properties
 
-      - name: Set Up JDK 17
+          echo "All project files verified."
+
+      - name: Set Up JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -43,36 +69,18 @@ jobs:
 
       - name: Install Android SDK
         run: |
-          sdkmanager --install "platforms;android-37"
+          sdkmanager "platforms;android-37"
           yes | sdkmanager --licenses || true
 
       - name: Prepare Gradle
         run: |
           chmod +x gradlew
-          mkdir -p ~/.gradle
-
-      - name: Fix Debug Signing Configuration
-        shell: python
-        run: |
-          from pathlib import Path
-
-          path = Path("app/build.gradle.kts")
-          content = path.read_text()
-
-          invalid_line = '      signingConfig = signingConfigs.getByName("debugConfig")'
-
-          if invalid_line in content:
-              content = content.replace(invalid_line, '', 1)
-              path.write_text(content)
-              print("Debug signing reference fixed.")
-          else:
-              print("No invalid signing reference found.")
 
       - name: Validate Gradle
         run: |
           ./gradlew --no-daemon help
 
-      - name: Build Debug APK
+      - name: Build APK
         run: |
           ./gradlew \
             --no-daemon \
@@ -89,8 +97,8 @@ jobs:
             exit 1
           fi
 
-          echo "APK BUILD SUCCESSFUL!"
           ls -lh "$APK"
+          echo "BUILD SUCCESSFUL!"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
